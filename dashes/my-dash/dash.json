@@ -1,0 +1,26 @@
+{
+  "id": "my-dash",
+  "name": "My dash",
+  "version": "1.0.0",
+  "api": 1,
+  "author": "TunerLoop",
+  "license": "MIT",
+  "description": "Two panels of gauges, each a row of pages into full screen, with automatic modes and alarms.",
+  "entry": "index.js",
+  "feeds": [
+    "history",
+    "rows",
+    "trend",
+    "tune"
+  ],
+  "styles": [
+    "kit/themes.css",
+    "kit/uplot.css",
+    "kit/boxes.css",
+    "dash.css"
+  ],
+  "basedOn": {
+    "id": "tunerloop-dash",
+    "version": "1.0.0"
+  }
+}
