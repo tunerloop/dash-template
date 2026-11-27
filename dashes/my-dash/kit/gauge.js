@@ -1,4 +1,4 @@
-// kit/gauge.js: the app's kit/gauge.js (web app 1.4.194) as forked with tunerloop-dash 1.0.0. Yours to change.
+// kit/gauge.js: the app's kit/gauge.js as forked with tunerloop-dash. Yours to change.
 // The Car tab's boxes that show one channel: a round dial with a needle, and a big number with its
 // icon and its last minute as a graph. Both take a value with set() and move towards it on each animation frame (frame(dt)), so
 // readings arriving 5 a second still sweep smoothly. Colours and fonts come from the theme's CSS
@@ -6,9 +6,11 @@
 // are in the chosen display units (units.js); a units change rebuilds the boxes (the dash builds its panels again).
 import { CHANNELS, zoneOf, reading, shown, maxChars } from './channels.js';
 import { icon } from './icons.js';
-import { steadyText, holdAngle } from './steady.js';
+import { steadyText, holdAngle, ease } from './steady.js';
+import { esc, f1 } from './html.js';
 import { VDO_DIGITS } from './vdo-digits.js';
-import { drawRecent, drawGlance } from './trend_views.js';
+import { drawRecent, drawGlanceView } from './trend_views.js';
+import { drawMixCompass, drawGCompass } from './compass_views.js';
 
 // Where the light comes from in Vintage 3D, in the dial's degrees (0 up, clockwise): the needle's
 // lit bevel is the side facing it. light.js moves it with the phone's tilt.
@@ -16,7 +18,6 @@ let lightAt = -35;
 export const setLightAt = (deg) => { lightAt = deg; };
 const SWEEP = 135;                                   // degrees either side of straight up
 const pt = (r, a) => [r * Math.sin(a * Math.PI / 180), -r * Math.cos(a * Math.PI / 180)];
-const f1 = (n) => n.toFixed(1);
 // A dial number in the traced VDO digits, centred on (x, y) like the font's .num text: shown by the
 // Vintage styles instead of the font (boxes.css). null when a character has no traced digit.
 const DIGIT_H = 11.5, DIGIT_GAP = 0.13;                // height in dial units; gap in digit heights
@@ -33,32 +34,55 @@ function vdoNumber(label, x, y) {
   const paths = ds.map((g) => { const p = `<path transform="translate(${at} 0)" d="${g.d}"/>`; at += g.w + gap; return p; }).join('');
   return `<g transform="translate(${f1(x - w * s / 2)} ${f1(y - H / 2)}) scale(${s})">${paths}</g>`;
 }
-const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 function arc(r, a0, a1) {
   const [x0, y0] = pt(r, a0), [x1, y1] = pt(r, a1);
   return `M${f1(x0)} ${f1(y0)}A${r} ${r} 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${f1(x1)} ${f1(y1)}`;
 }
 
-// Smoothing: the shown value closes most of the gap to the target in about 3 x tauMs (0.2 s for the
-// hub's 5 readings a second; Direct's 20 a second need far less, config.directSmoothMs).
-const ease = (cur, target, dtMs, tauMs = 70) => (cur === null || tauMs <= 0 ? target : cur + (target - cur) * (1 - Math.exp(-dtMs / tauMs)));
+
+// Where a dial's numbers go: every step (the channel's dial step, display units), with three small
+// ticks between numbers, one at halfway (Steve, 2026-11-27: three at least, an odd number; a dash's
+// dial.steps overrides for an exception). A face has
+// room for about 21 characters of numbers round it: past that it numbers every other long tick (km/h
+// every 40, kPa every 200; mph, psi, deg F and the tach keep every step). top: where the face ends, its
+// last number (the scale's end rounded up to one: kPa's 700 to 800).
+export const DIAL_CHARS = 21;   // mph to 160 (21) keeps every 20; kPa (22) and km/h double up
+
+// A dial's zones (display units) on its face from min to top: a zone reaching the end of the
+// channel's scale, or past it (the dash's ranges end top zones at 999, Steve 2026-11-27), runs to the
+// end of the dial, since the dial rounds its ends out to whole numbers (deg F: 176 shows as 180) and
+// the last tick belongs in the zone. base: the channel; ch: shown; top: the dial's end.
+export function dialZones(base, ch, top = ch.max) {
+  const lo = ch.value(base.min), hi = ch.value(base.max), eps = 1e-6;
+  const fit = (zs) => (zs || []).map(([a, b]) => [a <= lo + eps ? ch.min : Math.max(a, ch.min), b >= hi - eps ? top : Math.min(b, top)]).filter(([a, b]) => b > a);
+  return { cold: fit(ch.cold), warn: fit(ch.warn), red: fit(ch.red) };
+}
+export const DIAL_STEPS = 4;
+export function dialNumbers(ch) {
+  const { scale = 1 } = ch.dial;
+  let { step } = ch.dial, chars = 0;
+  for (let i = 0, v = ch.min; v <= ch.max + 1e-9; i++, v = ch.min + i * step) chars += String(+(v / scale).toFixed(2)).length;
+  if (chars > DIAL_CHARS) step *= 2;
+  const top = +(ch.min + Math.ceil((ch.max - ch.min) / step - 1e-9) * step).toPrecision(9);
+  return { step, steps: ch.dial.steps ?? DIAL_STEPS, top };
+}
 
 export function makeGauge(key) {
   const base = CHANNELS[key];
   const ch = shown(base);
-  const ang = (v) => -SWEEP + (Math.min(ch.max, Math.max(ch.min, v)) - ch.min) / (ch.max - ch.min) * 2 * SWEEP;
-  const { step, scale } = ch.dial;
+  const { step, steps, top } = dialNumbers(ch), { scale } = ch.dial;
+  const ang = (v) => -SWEEP + (Math.min(top, Math.max(ch.min, v)) - ch.min) / (top - ch.min) * 2 * SWEEP;
   const note = ch.dial.note || ch.note;            // x1000 on the tach; which cylinders on a lambda dial
   let ticks = '', nums = '', vdo = '';
-  const within = (zs, v) => (zs || []).some(([lo, hi]) => v >= lo - 1e-9 && v <= hi + 1e-9);
-  const inZone = (v) => within(ch.warn, v) || within(ch.red, v);
-  const minor = step / 5;
-  for (let i = 0, v = ch.min; v <= ch.max + 1e-9; i++, v = ch.min + i * minor) {
-    const major = i % 5 === 0;
+  const Z = dialZones(base, ch, top), within = (zs, v) => (zs || []).some(([lo, hi]) => v >= lo - 1e-9 && v <= hi + 1e-9);
+  const inZone = (v) => within(Z.warn, v) || within(Z.red, v);
+  const minor = step / steps;
+  for (let i = 0, v = ch.min; v <= top + 1e-9; i++, v = ch.min + i * minor) {
+    const major = i % steps === 0;
     // minor ticks are drawn 12 long; each theme shows as much of a tick as it wants (stroke-dasharray, boxes.css)
     const [x0, y0] = pt(88, ang(v)), [x1, y1] = pt(major ? 73 : 76, ang(v));
-    const hot = inZone(v) ? ' hot' : within(ch.cold, v) ? ' cold' : '';   // in a warn or red zone, or still cold: Vintage colours the tick instead of drawing the arc
+    const hot = inZone(v) ? ' hot' : within(Z.cold, v) ? ' cold' : '';   // in a warn or red zone, or still cold: Vintage colours the tick instead of drawing the arc
     ticks += `<line class="${major ? 'tk' : 'tm'}${hot}" x1="${f1(x0)}" y1="${f1(y0)}" x2="${f1(x1)}" y2="${f1(y1)}"/>`;
     if (major) {
       const label = +(v / scale).toFixed(2);
@@ -68,11 +92,11 @@ export function makeGauge(key) {
       vdo = vdo === null ? null : (() => { const g = vdoNumber(label, x, y); return g ? `${vdo}<g class="${bare.trim()}">${g}</g>` : null; })();
     }
   }
-  const zones = [...(ch.cold || []).map((z) => ['cold', z]), ...(ch.warn || []).map((z) => ['warn', z]), ...(ch.red || []).map((z) => ['red', z])]
+  const zones = [...Z.cold.map((z) => ['cold', z]), ...Z.warn.map((z) => ['warn', z]), ...Z.red.map((z) => ['red', z])]
     .map(([c, [lo, hi]]) => `<path class="zone ${c}" d="${arc(84, ang(lo), ang(hi))}"/>`).join('');
   // dialLabel: the name on the face, with {unit} where the unit goes; then the LCD shows the number alone
   const unitOnFace = !!ch.dialLabel?.includes('{unit}'), lcdUnit = unitOnFace ? '' : ch.unit;
-  const faceLabel = (ch.dialLabel || ch.label).replace('{unit}', ch.unit).trim();
+  const faceLabel = (ch.dialLabel || ch.label).replace('{unit}', ch.unit.toUpperCase()).trim();   // printed like the real faces: OIL °F, OIL PSI
   const valW = maxChars(base) * 12.5, unitW = lcdUnit.length * 6.5, valX = -(valW + 3 + unitW) / 2 + valW;   // nothing moves as digits change
   // The digits' ink sits left of and above their text box (glyph side bearing, baseline under the
   // cap height): these nudges centre the readout in the LCD window (rect y 51..76).
@@ -148,10 +172,13 @@ export function makeBig(key) {
   };
 }
 
-// A dial box's graphs page (the dash's pages.js): its trend and its warm-up time or highest over its last
-// 15 minutes, the reading now riding the line, with Warm and Hot lines, in one window (trend_views.js drawGlance; boxes.css styles it an amber LCD in
-// the Vintage themes). It reads the history, so set() is only there to fit the box shape.
-export function makeGlance(key) {
+// A dial box's graphs page (the dash's pages.js): view 'recent' (its trend and its warm-up time or
+// highest over its last 15 minutes), 'today' or 'days' (its highest and average, in 15-minute buckets
+// or by day), the reading now riding the line, with Warm and Hot lines, in one window
+// (trend_views.js drawGlanceView; boxes.css styles it an amber LCD in the Vintage themes). It reads
+// the history, so set() is only there to fit the box shape.
+const COMPASS = { mix: drawMixCompass, g: drawGCompass };   // compass_views.js
+export function makeGlance(key, view = 'recent') {
   const el = document.createElement('div');
   el.className = 'box glance';
   el.innerHTML = '<div class="glance-win"><canvas class="glance-cv"></canvas></div>';
@@ -160,24 +187,27 @@ export function makeGlance(key) {
   return {
     el,
     set() {},
-    frame() {                                         // a point a second: redrawn then, or when resized
-      const now = performance.now(), w = cv.clientWidth, h = cv.clientHeight;
-      if (now - drawnAt < 1000 && w === drawnW && h === drawnH) return;
+    frame() {                                         // the charts a point a second, the compasses' trails 10 times a second, or when resized
+      const now = performance.now(), w = cv.clientWidth, h = cv.clientHeight, compass = COMPASS[view];
+      if (now - drawnAt < (compass ? 100 : 1000) && w === drawnW && h === drawnH) return;
       drawnAt = now; drawnW = w; drawnH = h;
-      drawGlance(cv, key);
+      if (compass) compass(cv); else drawGlanceView(cv, key, view);
     },
     rebuild() { drawnAt = 0; },
   };
 }
 
 // Every channel the car sends, as a grid of numbers.
+// Readings as a table of LCD windows, three across: each its name over a window with the number in it
+// (amber in the Vintage styles, like a dial's LCD). The number is sized from the rows the table has
+// (boxes.css --rows), so a page of 3 by 3 reads at a glance (Steve, 2026-11-27: at most 3 by 3 in a
+// panel) and fewer get bigger still. Numbers sit flush right against a unit slot as wide as the
+// column's longest unit, so nothing moves when a value grows a digit.
 export function makeGrid(keys) {
   const view = Object.fromEntries(keys.map((k) => [k, shown(CHANNELS[k])]));
   const el = document.createElement('div');
   el.className = 'box grid';
-  // A table: labels flush left, numbers flush right against a unit slot as wide as the column's
-  // longest unit, so down a column every number ends, and every unit starts, at the same x, and
-  // nothing moves when a value grows a digit.
+  el.style.setProperty('--rows', Math.max(1, Math.ceil(keys.length / 3)));
   const COLS = 3, unitW = [0, 0, 0];
   keys.forEach((k, i) => { unitW[i % COLS] = Math.max(unitW[i % COLS], view[k].unit.length); });
   el.innerHTML = keys.map((k, i) => `<div class="cell" data-k="${k}" style="--uw:${unitW[i % COLS]}"><div class="k">${esc(view[k].short || view[k].label)}</div>

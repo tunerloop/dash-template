@@ -1,7 +1,7 @@
 {
   "id": "my-dash",
   "name": "My dash",
-  "version": "1.0.0",
+  "version": "1.0.14",
   "api": 1,
   "author": "TunerLoop",
   "license": "MIT",
@@ -9,8 +9,6 @@
   "entry": "index.js",
   "feeds": [
     "history",
-    "rows",
-    "trend",
     "tune"
   ],
   "styles": [
@@ -21,6 +19,6 @@
   ],
   "basedOn": {
     "id": "tunerloop-dash",
-    "version": "1.0.0"
+    "version": "1.0.14"
   }
 }

@@ -1,4 +1,4 @@
-// kit/time.js: the app's kit/time.js (web app 1.4.194) as forked with tunerloop-dash 1.0.0. Yours to change.
+// kit/time.js: the app's kit/time.js as forked with tunerloop-dash. Yours to change.
 // Each row's time (its t) in ms, worked out once per rows array.
 const times = new WeakMap();
 export function rowTimes(rows) {
@@ -8,6 +8,11 @@ export function rowTimes(rows) {
 }
 
 // "9:41 pm": clock times in 12-hour form, local time.
+// A date and time as one short line: "Nov 26 2:52 pm" (no "at", as some browsers' toLocaleString adds).
+export function dateTime(d) {
+  return `${new Date(d).toLocaleDateString([], { month: 'short', day: 'numeric' })} ${clock12(d)}`;
+}
+
 export function clock12(d) {
   const t = new Date(d);
   const h = t.getHours() % 12 || 12;

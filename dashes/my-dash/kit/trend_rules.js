@@ -1,4 +1,4 @@
-// kit/trend_rules.js: the app's kit/trend_rules.js (web app 1.4.194) as forked with tunerloop-dash 1.0.0. Yours to change.
+// kit/trend_rules.js: the app's kit/trend_rules.js as forked with tunerloop-dash. Yours to change.
 // The value panels' history as plain functions (no DOM), checked by tests/unit/trend-rules.test.js:
 // min and max, the rate of the current climb or fall, and a chart range that holds still.
 
@@ -16,11 +16,6 @@ export function slope(points) {
   for (const [x, y] of points) { sx += x; sy += y; sxy += x * y; sxx += x * x; }
   const d = n * sxx - sx * sx;
   return d > 0 ? (n * sxy - sx * sy) / d : null;
-}
-
-// The days' rows ({day, min, max, avg, n}) as one min and max.
-export function summarizeDays(days) {
-  return days.length ? { min: Math.min(...days.map((d) => d.min)), max: Math.max(...days.map((d) => d.max)) } : null;
 }
 
 // The rate of the climb or fall happening now, never averaged across a peak or a dip. points: [[t, v]]
@@ -65,51 +60,6 @@ export function niceRange(values, minSpan) {
   return { lo, hi, step };
 }
 
-// Day slots (present[k], k = 0 today) packed side by side: missing days take no room, each run of them
-// is one break. Oldest empty days are dropped.
-//   slots: per chart position, the day it shows; breaks: [{k, ms}], k the position the break sits before.
-export function collapseGaps(present, slotMs) {
-  const slots = [], breaks = [];
-  let last = present.length - 1;
-  while (last >= 0 && !present[last]) last--;
-  for (let k = 0; k <= last; k++) {
-    if (present[k]) { slots.push(k); continue; }
-    let j = k;
-    while (!present[j + 1]) j++;
-    breaks.push({ k: slots.length, ms: (j - k + 1) * slotMs });
-    k = j;
-  }
-  return { slots, breaks };
-}
-
-// Sample times (ms, oldest first) with every break longer than maxGapMs cut out, leaving a mark px wide
-// on a plot plotPx wide showing activeMs of data (default: all of it). xs: the chart's x per sample;
-// gaps: [{from, to, ms}] in x; width: a mark's width in x; real(x): the true time at a chart x.
-export function collapseTimes(tms, maxGapMs, { px = 0, plotPx = 0, activeMs = null } = {}) {
-  let active = 0, count = 0;
-  for (let i = 1; i < tms.length; i++) { const d = tms[i] - tms[i - 1]; if (d <= maxGapMs) active += d; else count++; }
-  const held = activeMs ?? active;
-  const width = px && held > 0 ? held * px / Math.max(plotPx * 0.5, plotPx - count * px) : maxGapMs;
-  const xs = [], gaps = [], anchors = [];
-  let shift = 0;
-  tms.forEach((t, i) => {
-    const d = i ? t - tms[i - 1] : 0;
-    if (i && d > maxGapMs) {
-      const from = xs[i - 1];
-      shift += d - width;
-      gaps.push({ from, to: t - shift, ms: d });
-      anchors.push([t - shift, t]);
-    } else if (!i) anchors.push([t, t]);
-    xs.push(t - shift);
-  });
-  const real = (x) => {
-    let a = anchors[0];
-    for (const c of anchors) { if (c[0] <= x) a = c; else break; }
-    return a ? a[1] + (x - a[0]) : x;
-  };
-  return { xs, gaps, width, real };
-}
-
 // How long a gap was, as a short label: "20 s", "17 min", "3 h", "2 d".
 export function gapText(ms) {
   if (ms < 59_500) return `${Math.max(1, Math.round(ms / 1000))} s`;
@@ -117,27 +67,6 @@ export function gapText(ms) {
   if (min < 60) return `${min} min`;
   const h = Math.round(ms / 3_600_000);
   return h < 24 ? `${h} h` : `${Math.round(ms / 86_400_000)} d`;
-}
-
-// Readings [{t, v}] (oldest first) packed onto a chart of span positions, k = 0 newest: time with no
-// readings takes no room. Breaks come only from the readings' own times, so they don't change as the
-// clock moves; time since the newest reading is one too (k -1) once it passes maxGapMs.
-// {at: value per k (NaN none), ts: its readings' mean time (ms), breaks: [{k, ms}] newest first, k the position just newer than the break}.
-export function timeChart(points, now, maxGapMs, span) {
-  const at = new Float64Array(span).fill(NaN), breaks = [];
-  if (!points.length) return { at, ts: new Float64Array(span).fill(NaN), breaks };
-  let active = 0;
-  for (let i = 1; i < points.length; i++) { const d = points[i].t - points[i - 1].t; if (d <= maxGapMs) active += d; }
-  const hop = active / Math.max(1, span - 2), xs = [0];      // a break is one position wide, so the two sides stay apart
-  for (let i = 1; i < points.length; i++) { const d = points[i].t - points[i - 1].t; xs.push(xs[i - 1] + (d > maxGapMs ? hop : d)); }
-  const x1 = xs[xs.length - 1], K = (x) => (x1 > 0 ? Math.round((x1 - x) / x1 * (span - 1)) : 0);
-  const sum = new Float64Array(span), tsum = new Float64Array(span), n = new Uint16Array(span), ts = new Float64Array(span).fill(NaN);
-  points.forEach((p, i) => { const k = K(xs[i]); sum[k] += p.v; tsum[k] += p.t; n[k]++; });
-  for (let k = 0; k < span; k++) if (n[k]) { at[k] = sum[k] / n[k]; ts[k] = tsum[k] / n[k]; }
-  const idle = now - points[points.length - 1].t;
-  if (idle > maxGapMs) breaks.push({ k: -1, ms: idle });
-  for (let i = points.length - 1; i > 0; i--) { const d = points[i].t - points[i - 1].t; if (d > maxGapMs) breaks.push({ k: K(xs[i]), ms: d }); }
-  return { at, ts, breaks };
 }
 
 // How many samples a chart that grows spans: the samples there are, at least least and at most most,
@@ -165,3 +94,38 @@ export function etaText(s) {
   const t = Math.max(0, Math.round(s));
   return t < 600 ? `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}` : `${Math.min(99, Math.ceil(t / 60))}m`;
 }
+
+// Stored buckets (oldest first, each { at, ... } with at its start in ms) as a chart's series: the
+// buckets newest first, and a break wherever whole buckets are missing between two held ones (the
+// chart gives a gap one small mark with its length, collapseGaps). stepMs: one bucket's length.
+export function bucketSeries(rows, stepMs) {
+  const pts = [...rows].sort((a, b) => b.at - a.at), breaks = [];
+  for (let k = 0; k + 1 < pts.length; k++) {
+    const missing = Math.round((pts[k].at - pts[k + 1].at) / stepMs) - 1;
+    if (missing > 0) breaks.push({ k, ms: missing * stepMs });
+  }
+  return { pts, breaks };
+}
+
+// The lowest min, the highest max and the reading-weighted average of a set of buckets ({ min, max,
+// avg, n }), or null.
+export function bucketSummary(rows) {
+  const held = rows.filter((r) => Number.isFinite(r.max) && Number.isFinite(r.avg));
+  if (!held.length) return null;
+  const n = held.reduce((t, r) => t + (r.n || 1), 0), mins = held.map((r) => (Number.isFinite(r.min) ? r.min : r.avg));
+  return { min: Math.min(...mins), max: Math.max(...held.map((r) => r.max)), avg: held.reduce((t, r) => t + r.avg * (r.n || 1), 0) / n };
+}
+
+// A ring of one sample a second (newest first, get(k)) as bins of B seconds, newest first: each bin's
+// average, lowest and highest of its finite samples (NaN for a bin with none). n: samples to use.
+export function binSeries(get, n, B) {
+  const avg = [], min = [], max = [];
+  for (let b = 0; b * B < n; b++) {
+    let s = 0, c = 0, lo = Infinity, hi = -Infinity;
+    for (let k = b * B; k < Math.min((b + 1) * B, n); k++) { const x = get(k); if (Number.isFinite(x)) { s += x; c++; lo = Math.min(lo, x); hi = Math.max(hi, x); } }
+    avg.push(c ? s / c : NaN); min.push(c ? lo : NaN); max.push(c ? hi : NaN);
+  }
+  return { avg, min, max };
+}
+// The bin size that keeps a chart of secs seconds near `points` points.
+export const binSize = (secs, points = 90) => Math.max(1, Math.round(secs / points));

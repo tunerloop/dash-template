@@ -1,4 +1,4 @@
-// kit/channels.js: the app's kit/channels.js (web app 1.4.194) as forked with tunerloop-dash 1.0.0. Yours to change.
+// kit/channels.js: the app's kit/channels.js as forked with tunerloop-dash. Yours to change.
 // The car's live channels, as true for any car: label, short name, unit, decimals, how a value
 // converts for display (kind, units.js), the icon a big-number box shows, and a plain scale (min, max,
 // the dial's step) so a dial or chart can be drawn at all. Keys are the Bridge's live keys (ecuai
@@ -9,7 +9,7 @@
 // its own with useChannels(ranges) at mount, so every kit module in its frame sees them. Outside a dash (the app's own pages) the table stays as it is.
 // Values, zones, valid ranges and dials are in the base unit the car sends (kPa, deg C, lambda);
 // kind says how a channel converts for display, and shown() gives it in the chosen unit. unit is the
-// base unit's label (the raw ecu.live table on the Activity tab shows base values).
+// base unit's label (the raw ecu.live table on the Sync History tab shows base values).
 // What a dash's ranges may add to a channel:
 //   red, warn, cold: zones, [lo, hi] pairs; a value inside a red zone shows red, inside a warn zone
 //     amber; cold is where the engine is still warming up (the dial's yellow ticks).
@@ -51,6 +51,9 @@ export function useChannels(ranges) {
     Object.assign(ch, o, o.dial ? { dial: { ...ch.dial, ...o.dial } } : {}, o.trend ? { trend: { ...ch.trend, ...o.trend } } : {});
   }
 }
+
+// A finite number, or null: anything else a reading's field might hold counts as no reading.
+export const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
 // A reading as a number, or null when there is none or it is outside the channel's valid range.
 export function reading(ch, v) {
@@ -106,9 +109,3 @@ export function shown(ch, choices) {
   };
 }
 
-// The live chart (the last minute, 5 readings a second) and the trend chart (2 hours of
-// heartbeats). axis 'l' or 'r'. split: which series go in each of the two charts when held upright.
-export const CHARTS = {
-  live: { title: 'Last minute', series: [['rpm', 'l', 'rpm'], ['tps_pct', 'r', 'tps'], ['map_kpa', 'r', 'map']], split: [[0], [1, 2]] },
-  trend: { title: 'Last 2 hours', series: [['ect_c', 'l', 'ect'], ['iat_c', 'l', 'iat'], ['oil_temp_c', 'l', 'oil']], split: [[0, 2], [1]] },
-};

@@ -1,8 +1,7 @@
-// kit/hist.js: the app's kit/hist.js (web app 1.4.194) as forked with tunerloop-dash 1.0.0. Yours to change.
+// kit/hist.js: the app's kit/hist.js as forked with tunerloop-dash. Yours to change.
 // A short history of the live reading on the phone, for the Car tab's detail views (the 10 s and
 // 30 s charts, the compass cloud, the G trail, the temperature trends). Fast channels are sampled
 // 25 times a second for 30 s; slow ones once a second for 15 minutes. A missing value is NaN. Peak g for this drive is kept too.
-import { overrun } from './twin.js';
 
 export class Ring {
   constructor(n) { this.n = n; this.a = new Float32Array(n).fill(NaN); this.i = 0; this.len = 0; }
@@ -11,9 +10,14 @@ export class Ring {
   avg(n) { let s = 0, c = 0; for (let k = 0; k < Math.min(n, this.len); k++) { const v = this.at(k); if (!Number.isNaN(v)) { s += v; c++; } } return c ? s / c : null; }
 }
 
+// Fuel cut on overrun: throttle closed with the revs up, where the injectors cut and the widebands
+// read air. (A Link fuel-cut channel would be better when the live block carries one.)
+export const overrun = (r) => (r?.tps_pct ?? 100) < 2 && (r?.rpm ?? 0) > 1500;
 export const FAST_HZ = 25;
 const FAST_KEYS = ['rpm', 'tps_pct', 'map_kpa', 'lambda1', 'lambda2', 'lambda_target', 'oil_kpa', 'speed_kmh', 'g_lat', 'g_long'];
-const SLOW_KEYS = ['ect_c', 'oil_temp_c', 'iat_c', 'battery_v'];
+// Every channel a glance page draws needs its 15 minutes here: a dash's VDO dial boxes, and what
+// their charts add (throttle beside speed, rpm for oil pressure's least for the revs).
+const SLOW_KEYS = ['ect_c', 'oil_temp_c', 'iat_c', 'battery_v', 'oil_kpa', 'speed_kmh', 'tps_pct', 'rpm', 'lambda1', 'lambda2', 'lambda_target', 'fuel_kpa'];
 
 // Time with no readings is not stored: the rings simply stop, so the charts stop scrolling. Each stop
 // longer than this is remembered as a break to mark on the chart.
