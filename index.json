@@ -4,7 +4,7 @@
       "dir": "dashes/my-dash",
       "id": "my-dash",
       "name": "My dash",
-      "version": "1.0.14",
+      "version": "1.0.15",
       "author": "TunerLoop",
       "description": "Two panels of gauges, each a row of pages into full screen, with automatic modes and alarms."
     }
